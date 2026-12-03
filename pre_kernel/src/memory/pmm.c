@@ -16,6 +16,16 @@ static bool g_pmm_free_nodes_initialized;
 
 static uintptr_t g_pmm_node_hhdm_offset;
 
+#if defined(__x86_64__)
+#define PMM_ALLOC_FLOOR 0x100000
+#else
+#define PMM_ALLOC_FLOOR 0
+#endif
+
+static uint64_t pmm_alloc_floor(uint64_t base) {
+    return base < PMM_ALLOC_FLOOR ? PMM_ALLOC_FLOOR : base;
+}
+
 void pmm_init(uintptr_t hhdm_offset) {
     g_pmm_node_hhdm_offset = hhdm_offset;
 }
@@ -50,7 +60,7 @@ static pmm_map_node_t* pmm_node_carve(void) {
     bool found = false;
     PMM_MAP_FOREACH(node) {
         if(node->entry.type != PMM_MAP_TYPE_FREE) continue;
-        uint64_t candidate = MATH_CEIL(node->entry.base, PTM_PAGE_GRANULARITY);
+        uint64_t candidate = MATH_CEIL(pmm_alloc_floor(node->entry.base), PTM_PAGE_GRANULARITY);
         if(candidate + PTM_PAGE_GRANULARITY <= node->entry.base + node->entry.length) {
             slab_base = candidate;
             found = true;
@@ -278,9 +288,9 @@ void* pmm_alloc_ext(size_t page_count, size_t alignment, pmm_map_type_t type) {
     PMM_MAP_FOREACH(node) {
         pmm_map_entry_t* map_entry = &node->entry;
         if(map_entry->type != PMM_MAP_TYPE_FREE) continue;
-        uint64_t ue_base = MATH_CEIL(map_entry->base, alignment);
+        uint64_t ue_base = MATH_CEIL(pmm_alloc_floor(map_entry->base), alignment);
         if(ue_base >= map_entry->base + map_entry->length) continue;
-        uint64_t ue_length = map_entry->length - (ue_base - map_entry->base);
+        uint64_t ue_length = (map_entry->base + map_entry->length) - ue_base;
         if(ue_length < length) continue; // claim does not fit inside entry
         pmm_map_set(ue_base, length, type, true);
         return (void*) (uintptr_t) ue_base;
