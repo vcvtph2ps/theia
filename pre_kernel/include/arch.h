@@ -48,6 +48,12 @@ void arch_prepare_handoff();
  */
 void arch_spin_hint();
 
+/**
+ * @brief Bring up architecture specific cpu state
+ * @note Safe to call more than once
+ * @param core_id the current core id
+ */
+void machine_setup_control_registers(uint64_t core_id);
 
 #ifdef __x86_64__
 /**

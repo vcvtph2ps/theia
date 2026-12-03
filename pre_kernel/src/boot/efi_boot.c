@@ -189,7 +189,8 @@ static bootinfo_t* build_bootinfo(void) {
     EFI_STATUS status = efi_exit_boot_services(g_efi_image_handle, &final_map);
     if(EFI_ERROR(status)) { panic("failed to exit boot services (status=0x%lx)", (uintptr_t) status); }
 
-    arch_efi_switch_page_tables(g_ptm.tplt);
+    // *some* firmware, may not enable features we use (pge, nx, pat)
+    machine_setup_control_registers(0);
 
     prekernel_init((bootinfo_t*) ((uintptr_t) boot_info + EFI_HHDM_OFFSET));
     __builtin_unreachable();

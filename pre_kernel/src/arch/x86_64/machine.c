@@ -37,7 +37,9 @@ void arch_setup_page_table_attributes() {
     arch_msr_write(ARCH_MSR_PAT_MSR, pat);
 }
 
-static void machine_setup_control_registers(uint64_t core_id) {
+void machine_setup_control_registers(uint64_t core_id) {
+    __asm__ volatile("cli" ::: "memory");
+
     if(!arch_cpuid_is_feature_supported(ARCH_CPUID_FEATURE_FXSR)) { panic("FXSR not supported on this CPU!"); }
 
     // PE, MP, ET, WP, PG
