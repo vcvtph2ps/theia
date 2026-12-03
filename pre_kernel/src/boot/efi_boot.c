@@ -30,8 +30,8 @@ static boot_module_t g_modules[EFI_MODULE_COUNT];
 static char* g_cmdline_data = nullptr;
 static size_t g_cmdline_size = 0;
 
-static bool g_has_framebuffer = false;
-static boot_framebuffer_t g_framebuffer;
+static size_t g_framebuffer_count = 0;
+static boot_framebuffer_t* g_framebuffers = nullptr;
 
 static pmm_map_type_t efi_type_to_pmm(uint32_t type) {
     switch(type) {
@@ -109,9 +109,6 @@ static void read_cmdline(void) {
     log_print("cmdline: %zu byte(s)\n", g_cmdline_size);
 }
 
-static void read_framebuffer(void) {
-    g_has_framebuffer = efi_gop_get_framebuffer(&g_framebuffer);
-}
 
 /// @brief build page tables with identity and higher half direct map
 static void create_boot_mappings(void) {
@@ -134,17 +131,17 @@ static bootinfo_t* build_bootinfo(void) {
     for(size_t i = 0; i < EFI_MODULE_COUNT; i++) { module_name_bytes += strlen(g_modules[i].name) + 1; }
 
     const size_t command_line_bytes = g_cmdline_size + 1;
-    size_t block_size = bootinfo_block_size(g_has_framebuffer ? 1 : 0, EFI_MODULE_COUNT, module_name_bytes, command_line_bytes);
+    size_t block_size = bootinfo_block_size(g_framebuffer_count, EFI_MODULE_COUNT, module_name_bytes, command_line_bytes);
     uintptr_t physical = (uintptr_t) pmm_alloc(block_size / PTM_PAGE_GRANULARITY);
 
     // @note: we are still running on firmware page tables, so write through the identity mapping. we only store direct map addresses inside the block
     bootinfo_builder_t builder;
-    bootinfo_builder_init(&builder, physical, EFI_HHDM_OFFSET, 0, g_has_framebuffer ? 1 : 0, EFI_MODULE_COUNT, command_line_bytes);
+    bootinfo_builder_init(&builder, physical, EFI_HHDM_OFFSET, 0, g_framebuffer_count, EFI_MODULE_COUNT, command_line_bytes);
     bootinfo_init(builder.info, 0, EFI_HHDM_OFFSET, efi_find_acpi_rsdp(), efi_find_dtb());
 
-    builder.info->framebuffer_count = g_has_framebuffer ? 1 : 0;
-    builder.info->framebuffers = g_has_framebuffer ? (bootinfo_framebuffer_t*) bootinfo_builder_store(&builder, builder.framebuffer_cursor) : nullptr;
-    if(g_has_framebuffer) { bootinfo_builder_add_framebuffer(&builder, &g_framebuffer); }
+    builder.info->framebuffer_count = g_framebuffer_count;
+    builder.info->framebuffers = g_framebuffer_count == 0 ? nullptr : (bootinfo_framebuffer_t*) bootinfo_builder_store(&builder, builder.framebuffer_cursor);
+    for(size_t i = 0; i < g_framebuffer_count; i++) { bootinfo_builder_add_framebuffer(&builder, &g_framebuffers[i]); }
 
     builder.info->module_count = EFI_MODULE_COUNT;
     builder.info->modules = (bootinfo_module_t*) bootinfo_builder_store(&builder, builder.module_cursor);
@@ -160,7 +157,15 @@ static bootinfo_t* build_bootinfo(void) {
 
 [[noreturn]] void prekernel_efi_boot(void) {
     arch_init_early();
+
+    g_framebuffer_count = efi_gop_get_framebuffers(&g_framebuffers);
+    log_framebuffer_init_early(g_framebuffer_count == 0 ? nullptr : &g_framebuffers[0]);
+
     log_print("Theia EFI\n");
+    for(size_t i = 0; i < g_framebuffer_count; i++) {
+        boot_framebuffer_t* framebuffer = &g_framebuffers[i];
+        log_print("gop[%zu]: paddr=0x%lx %ux%u pitch=0x%x\n", i, framebuffer->paddr, framebuffer->width, framebuffer->height, framebuffer->pitch);
+    }
 
 #if defined(__riscv) && __riscv_xlen == 64
     arch_efi_discover_boot_hartid();
@@ -178,7 +183,6 @@ static bootinfo_t* build_bootinfo(void) {
 
     load_modules();
     read_cmdline();
-    read_framebuffer();
 
     bootinfo_t* boot_info = build_bootinfo();
     release_loaded_files();

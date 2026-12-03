@@ -60,12 +60,15 @@ static void find_serial_from_acpi(void) {
     g_globals_boot_info = boot_info;
     arch_init_early();
 
+    log_print("prekernel init\n");
+
     if(boot_info->rdsp_physical) {
         uintptr_t temporary_buffer = (uintptr_t) pmm_alloc(2) + g_globals_boot_info->hhdm_offset;
         uacpi_status status = uacpi_setup_early_table_access((void*) temporary_buffer, PTM_PAGE_GRANULARITY * 2);
         if(status != UACPI_STATUS_OK) { panic("failed to setup acpi tables"); }
 
         find_serial_from_acpi();
+        log_print("acpi: early tables ready\n");
     }
 
 #if defined(__x86_64__)
@@ -98,6 +101,7 @@ static void find_serial_from_acpi(void) {
     log_print("rsdp: 0x%lx\n", boot_info->rdsp_physical);
 
     elfldr_loader_info_t kernel_image_info;
+    log_print("loading kernel elf\n");
     if(!elfldr_load_kernel(&kernel_image_info)) { panic("failed to load kernel elf image"); }
 
 #if defined(__riscv) && __riscv_xlen == 64
@@ -157,5 +161,6 @@ static void find_serial_from_acpi(void) {
     boot_info->kernel_segments = kernel_image_info.segments;
     boot_info->kernel_segment_count = kernel_image_info.segment_count;
 
+    log_print("handing off to kernel\n");
     arch_handoff_to_kernel(g_kernel_entry_point, bsp_core_info.stack, boot_info);
 }

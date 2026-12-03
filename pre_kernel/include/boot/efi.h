@@ -43,9 +43,10 @@ uintptr_t efi_find_dtb(void);
 /// @brief efi_read_file but returns false without panicking if the file is absent
 [[nodiscard]] bool efi_try_read_file(const CHAR16* path, void** out_data, size_t* out_size);
 
-/// @brief query the UEFI GOP and fill a framebuffer description for the boot info
-/// @return false if no usable GOP is present
-[[nodiscard]] bool efi_gop_get_framebuffer(boot_framebuffer_t* out);
+/// @brief enumerate every UEFI GOP and create a framebuffer description
+/// @note allocates the returned array from the firmware pool
+/// @return number of framebuffers written to out
+size_t efi_gop_get_framebuffers(boot_framebuffer_t** out);
 
 /// @brief Paging level count the firmware currently has enabled
 /// @note The EFI boot path's page tables must match this until the kernel handoff
