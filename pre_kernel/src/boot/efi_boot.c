@@ -14,6 +14,22 @@
 
 #define EFI_HHDM_OFFSET ((uintptr_t) MEMORY_KERNELSPACE_START)
 
+#define BOOT_STACK_SIZE (128 * 1024)
+static uint8_t* g_boot_stack = nullptr;
+static uintptr_t g_boot_stack_top = 0;
+
+static bootinfo_t* g_post_switch_boot_info = nullptr;
+
+static uintptr_t g_image_base = 0;
+static size_t g_image_size = 0;
+
+static void prekernel_efi_boot_after_switch(void) __attribute__((noreturn, noinline));
+static void prekernel_efi_boot_after_switch(void) {
+    log_print("boot page tables active\n");
+    prekernel_init((bootinfo_t*) ((uintptr_t) g_post_switch_boot_info + EFI_HHDM_OFFSET));
+    __builtin_unreachable();
+}
+
 typedef struct {
     const CHAR16* efi_path;
     const char* boot_name;
@@ -82,17 +98,6 @@ static void load_modules(void) {
     }
 }
 
-static void release_loaded_files(void) {
-    for(size_t i = 0; i < EFI_MODULE_COUNT; i++) {
-        efi_free_pool((void*) g_modules[i].data);
-        g_modules[i].data = nullptr;
-    }
-    if(g_cmdline_data != nullptr) {
-        efi_free_pool(g_cmdline_data);
-        g_cmdline_data = nullptr;
-    }
-}
-
 static void read_cmdline(void) {
     void* data = nullptr;
     size_t size = 0;
@@ -109,21 +114,79 @@ static void read_cmdline(void) {
     log_print("cmdline: %zu byte(s)\n", g_cmdline_size);
 }
 
+extern uint8_t __image_end[];
+
+/// @brief record the loaded image range while boot services are still available
+static void capture_image_range(void) {
+    if(!efi_get_image_range(&g_image_base, &g_image_size) || g_image_size == 0) {
+        g_image_base = 0;
+        g_image_size = (size_t) (uintptr_t) __image_end;
+        return;
+    }
+
+    uintptr_t runtime_end = (uintptr_t) __image_end;
+    if(runtime_end > g_image_base && runtime_end > g_image_base + g_image_size) { g_image_size = (size_t) (runtime_end - g_image_base); }
+}
+
+static uint64_t boot_mapping_limit(const efi_memmap_t* map) {
+    uint64_t limit = 0;
+    for(size_t i = 0; i < map->entry_count; i++) {
+        EFI_MEMORY_DESCRIPTOR* descriptor = (EFI_MEMORY_DESCRIPTOR*) ((uintptr_t) map->descriptors + i * map->descriptor_size);
+        pmm_map_type_t type = efi_type_to_pmm(descriptor->Type);
+        if(type == PMM_MAP_TYPE_RESERVED || type == PMM_MAP_TYPE_BAD) { continue; }
+
+        uint64_t end = descriptor->PhysicalStart + descriptor->NumberOfPages * PTM_PAGE_GRANULARITY;
+        limit = MATH_MAX(limit, end);
+    }
+
+    return limit;
+}
+
+/// @brief identity map a range and mirror it in the higher half direct map
+static void map_boot_range(uintptr_t base, size_t size, uint8_t flags) {
+    if(size == 0) { return; }
+
+    uintptr_t start = MATH_ALIGN_DOWN(base, PTM_PAGE_GRANULARITY);
+    uintptr_t end = MATH_ALIGN_UP(base + size, PTM_PAGE_GRANULARITY);
+    if(end <= start) { return; }
+
+    ptm_map(start, start, end - start, flags);
+    ptm_map(EFI_HHDM_OFFSET + start, start, end - start, PTM_FLAG_READ | PTM_FLAG_WRITE);
+}
 
 /// @brief build page tables with identity and higher half direct map
-static void create_boot_mappings(void) {
-    uint64_t max_phys = 0;
-    PMM_MAP_FOREACH(node) {
-        if(node->entry.type == PMM_MAP_TYPE_RESERVED || node->entry.type == PMM_MAP_TYPE_BAD) { continue; }
-        max_phys = MATH_MAX(max_phys, node->entry.base + node->entry.length);
+static void create_boot_mappings(const efi_memmap_t* map) {
+    uint64_t max_phys = MATH_ALIGN_UP(boot_mapping_limit(map), PTM_PAGE_GRANULARITY);
+
+    log_print("boot mappings: image=0x%lx-0x%lx stack=0x%lx-0x%lx limit=0x%lx\n", g_image_base, g_image_base + g_image_size, (uintptr_t) g_boot_stack, g_boot_stack_top, max_phys);
+
+    if(max_phys != 0) {
+        log_print("creating boot mappings for 0x0-0x%lx\n", max_phys);
+
+        ptm_map(0, 0, max_phys, PTM_FLAG_READ | PTM_FLAG_WRITE | PTM_FLAG_EXEC);
+        ptm_map(EFI_HHDM_OFFSET, 0, max_phys, PTM_FLAG_READ | PTM_FLAG_WRITE);
     }
-    if(max_phys == 0) { return; }
-    max_phys = MATH_ALIGN_UP(max_phys, PTM_PAGE_GRANULARITY);
 
-    log_print("creating boot mappings for 0x0-0x%lx\n", max_phys);
+    // @note: the image is not guaranteed to sit below the top of usable memory (firmware can load us into a region above it), so map it explicitly
+    if(g_image_size != 0) { map_boot_range(g_image_base, g_image_size, PTM_FLAG_READ | PTM_FLAG_WRITE | PTM_FLAG_EXEC); }
 
-    ptm_map(0, 0, max_phys, PTM_FLAG_READ | PTM_FLAG_WRITE | PTM_FLAG_EXEC);
-    ptm_map(EFI_HHDM_OFFSET, 0, max_phys, PTM_FLAG_READ | PTM_FLAG_WRITE);
+    if(g_boot_stack != nullptr) {
+        log_print("mapping boot stack: 0x%lx-0x%lx\n", (uintptr_t) g_boot_stack, g_boot_stack_top);
+        map_boot_range((uintptr_t) g_boot_stack, BOOT_STACK_SIZE, PTM_FLAG_READ | PTM_FLAG_WRITE);
+    }
+
+    uintptr_t rsdp = efi_find_acpi_rsdp();
+    if(rsdp != 0) {
+        log_print("mapping acpi rsdp: 0x%lx\n", rsdp);
+        map_boot_range(rsdp, 0x40, PTM_FLAG_READ);
+    }
+
+    for(size_t i = 0; i < g_framebuffer_count; i++) {
+        uintptr_t base = MATH_ALIGN_DOWN(g_framebuffers[i].paddr, PTM_PAGE_GRANULARITY);
+        uintptr_t end = MATH_ALIGN_UP(g_framebuffers[i].paddr + g_framebuffers[i].size, PTM_PAGE_GRANULARITY);
+        log_print("mapping framebuffer %zu: 0x%lx-0x%lx\n", i, base, end);
+        ptm_map(base, base, end - base, PTM_FLAG_READ | PTM_FLAG_WRITE | PTM_FLAG_WRITE_COMBINE);
+    }
 }
 
 static bootinfo_t* build_bootinfo(void) {
@@ -171,21 +234,13 @@ static bootinfo_t* build_bootinfo(void) {
     arch_efi_discover_boot_hartid();
 #endif
 
-    // @note: we run on the firmware identity map here, so node slabs carved from the map are accessed by physical address
-    pmm_init(0);
 
-    efi_memmap_t memmap;
-    efi_get_memory_map(&memmap);
-    build_memory_map(&memmap);
-
-    ptm_init_at_level(arch_efi_paging_level(), EFI_HHDM_OFFSET, 0);
-    create_boot_mappings();
+    g_boot_stack = (uint8_t*) efi_alloc_pages(BOOT_STACK_SIZE / PTM_PAGE_GRANULARITY);
+    g_boot_stack_top = (uintptr_t) g_boot_stack + BOOT_STACK_SIZE;
 
     load_modules();
     read_cmdline();
-
-    bootinfo_t* boot_info = build_bootinfo();
-    release_loaded_files();
+    capture_image_range();
 
     log_print("exiting boot services\n");
 
@@ -196,6 +251,18 @@ static bootinfo_t* build_bootinfo(void) {
     // *some* firmware, may not enable features we use (pge, nx, pat)
     machine_setup_control_registers(0);
 
-    prekernel_init((bootinfo_t*) ((uintptr_t) boot_info + EFI_HHDM_OFFSET));
+    log_print("boot services exited\n");
+
+    pmm_init(0);
+    build_memory_map(&final_map);
+
+    ptm_init_at_level(arch_efi_paging_level(), EFI_HHDM_OFFSET, 0);
+    create_boot_mappings(&final_map);
+
+    bootinfo_t* boot_info = build_bootinfo();
+
+    g_post_switch_boot_info = boot_info;
+    log_print("activating boot page tables\n");
+    arch_switch_stack_and_address_space(g_boot_stack_top, arch_efi_get_page_tables(), prekernel_efi_boot_after_switch);
     __builtin_unreachable();
 }

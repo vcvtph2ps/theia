@@ -26,8 +26,17 @@ EFI_STATUS efi_exit_boot_services(EFI_HANDLE image_handle, efi_memmap_t* out);
 void* efi_alloc_pool(size_t size);
 void efi_free_pool(void* ptr);
 
+/// @brief Allocate page-aligned memory from the firmware
+/// @note Must be called before exiting boot services
+/// @return physical base address, or 0 on failure
+uintptr_t efi_alloc_pages(size_t page_count);
+
 /// @brief Find a configuration table by GUID
 uintptr_t efi_find_config_table(const EFI_GUID* guid);
+
+/// @brief Get the physical base and size of the loaded EFI image
+/// @return false if the loaded image protocol could not be queried
+[[nodiscard]] bool efi_get_image_range(uintptr_t* out_base, size_t* out_size);
 
 /// @brief Find the ACPI RSDP from configuration tables, preferring ACPI 2.0
 uintptr_t efi_find_acpi_rsdp(void);
@@ -52,8 +61,8 @@ size_t efi_gop_get_framebuffers(boot_framebuffer_t** out);
 /// @note The EFI boot path's page tables must match this until the kernel handoff
 [[nodiscard]] size_t arch_efi_paging_level(void);
 
-/// @brief Load the given top level page table as the active address space
-void arch_efi_switch_page_tables(uintptr_t root);
+/// @brief Control register value that sets the boot page tables (CR3 on x86_64, SATP on riscv64)
+uintptr_t arch_efi_get_page_tables(void);
 
 #if defined(__riscv) && __riscv_xlen == 64
 /// @brief Determine the boot hart id and store it in g_boot_bsp_arch_id

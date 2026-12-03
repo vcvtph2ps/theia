@@ -49,6 +49,13 @@ void arch_prepare_handoff();
 void arch_spin_hint();
 
 /**
+ * @brief Switch to a new stack and address space, then jump to entry
+ * @param stack_top top of the new stack
+ * @param page_tables architecture page table value (CR3 on x86_64, SATP on riscv64)
+ */
+[[noreturn]] void arch_switch_stack_and_address_space(uintptr_t stack_top, uintptr_t page_tables, void (*entry)(void));
+
+/**
  * @brief Bring up architecture specific cpu state
  * @note Safe to call more than once
  * @param core_id the current core id

@@ -70,7 +70,7 @@ size_t arch_efi_paging_level(void) {
     }
 }
 
-void arch_efi_switch_page_tables(uintptr_t root) {
+uintptr_t arch_efi_get_page_tables(void) {
     uint64_t mode;
     switch(g_ptm.level_count) {
         case 5:  mode = ARCH_CSR_SATP_MODE_SV57; break;
@@ -78,7 +78,5 @@ void arch_efi_switch_page_tables(uintptr_t root) {
         default: mode = ARCH_CSR_SATP_MODE_SV39; break;
     }
 
-    asm volatile("sfence.vma zero, zero" ::: "memory");
-    ARCH_CSR_WRITE(satp, ARCH_CSR_SATP_MAKE(mode, root));
-    asm volatile("sfence.vma zero, zero" ::: "memory");
+    return (uintptr_t) ARCH_CSR_SATP_MAKE(mode, g_ptm.tplt);
 }

@@ -6,8 +6,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-static void* g_memmap_buffer = nullptr;
-static size_t g_memmap_buffer_size = 0;
+#include "efi/efi_memory.h"
+#include "efi/efi_tables.h"
 
 /// @brief nanoprintf doesn't support wide strings, so we have to narrow a utf-16 string to utf-8,
 /// @note this is only safe for paths
@@ -30,12 +30,30 @@ void efi_free_pool(void* ptr) {
     g_efi_system_table->BootServices->FreePool(ptr);
 }
 
+uintptr_t efi_alloc_pages(size_t page_count) {
+    EFI_PHYSICAL_ADDRESS address = 0;
+    EFI_STATUS status = g_efi_system_table->BootServices->AllocatePages(AllocateAnyPages, EfiLoaderData, page_count, &address);
+    if(EFI_ERROR(status) || address == 0) { panic("failed to allocate %zu page(s) from the firmware (status=0x%lx)", page_count, (uintptr_t) status); }
+    return (uintptr_t) address;
+}
+
 uintptr_t efi_find_config_table(const EFI_GUID* guid) {
     for(size_t i = 0; i < g_efi_system_table->NumberOfTableEntries; i++) {
         EFI_CONFIGURATION_TABLE* table = &g_efi_system_table->ConfigurationTable[i];
         if(memcmp(&table->VendorGuid, guid, sizeof(EFI_GUID)) == 0) { return (uintptr_t) table->VendorTable; }
     }
     return 0;
+}
+
+bool efi_get_image_range(uintptr_t* out_base, size_t* out_size) {
+    EFI_LOADED_IMAGE_PROTOCOL* loaded_image = nullptr;
+    EFI_GUID loaded_image_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
+    EFI_STATUS status = g_efi_system_table->BootServices->HandleProtocol(g_efi_image_handle, &loaded_image_guid, (void**) &loaded_image);
+    if(EFI_ERROR(status) || loaded_image == nullptr) { return false; }
+
+    *out_base = (uintptr_t) loaded_image->ImageBase;
+    *out_size = (size_t) loaded_image->ImageSize;
+    return true;
 }
 
 uintptr_t efi_find_acpi_rsdp(void) {
@@ -51,39 +69,34 @@ uintptr_t efi_find_dtb(void) {
     return efi_find_config_table(&dtb);
 }
 
-static void memmap_fetch(efi_memmap_t* out) {
+#define EFI_MEMMAP_SLACK_DESCRIPTORS 32
+void efi_get_memory_map(efi_memmap_t* out) {
     EFI_BOOT_SERVICES* bs = g_efi_system_table->BootServices;
-    UINTN map_size = g_memmap_buffer_size;
-    UINTN map_key = 0;
-    UINTN descriptor_size = 0;
-    UINT32 descriptor_version = 0;
+    UINTN descriptor_size = sizeof(EFI_MEMORY_DESCRIPTOR);
+    void* buffer = efi_alloc_pool(descriptor_size * EFI_MEMMAP_SLACK_DESCRIPTORS);
+    size_t capacity = EFI_MEMMAP_SLACK_DESCRIPTORS * descriptor_size;
 
-    for(;;) {
-        EFI_STATUS status = bs->GetMemoryMap(&map_size, (EFI_MEMORY_DESCRIPTOR*) g_memmap_buffer, &map_key, &descriptor_size, &descriptor_version);
-        if(status == EFI_SUCCESS) { break; }
+    while(true) {
+        UINTN map_key = 0;
+        UINT32 descriptor_version = 0;
+        UINTN map_size = capacity;
+        EFI_STATUS status = bs->GetMemoryMap(&map_size, (EFI_MEMORY_DESCRIPTOR*) buffer, &map_key, &descriptor_size, &descriptor_version);
+        if(status == EFI_SUCCESS) {
+            out->descriptors = (EFI_MEMORY_DESCRIPTOR*) buffer;
+            out->descriptor_size = descriptor_size;
+            out->entry_count = descriptor_size == 0 ? 0 : map_size / descriptor_size;
+            out->map_key = map_key;
+            return;
+        }
         if(status != EFI_BUFFER_TOO_SMALL) { panic("GetMemoryMap failed (status=0x%lx)", (uintptr_t) status); }
 
-        // firmware wants more room than we have
-        map_size += 8 * descriptor_size + 0x1000;
-        if(g_memmap_buffer != nullptr) { efi_free_pool(g_memmap_buffer); }
-        g_memmap_buffer = efi_alloc_pool(map_size);
-        g_memmap_buffer_size = map_size;
+        efi_free_pool(buffer);
+
+        size_t needed = map_size + (descriptor_size * EFI_MEMMAP_SLACK_DESCRIPTORS);
+        if(needed <= capacity) { needed = capacity; }
+        buffer = efi_alloc_pool(needed);
+        capacity = needed;
     }
-
-    g_memmap_buffer_size = map_size;
-    out->descriptors = (EFI_MEMORY_DESCRIPTOR*) g_memmap_buffer;
-    out->descriptor_size = descriptor_size;
-    out->entry_count = descriptor_size == 0 ? 0 : map_size / descriptor_size;
-    out->map_key = map_key;
-}
-
-void efi_get_memory_map(efi_memmap_t* out) {
-    if(g_memmap_buffer == nullptr) {
-        g_memmap_buffer_size = 0x4000;
-        g_memmap_buffer = efi_alloc_pool(g_memmap_buffer_size);
-    }
-
-    memmap_fetch(out);
 }
 
 EFI_STATUS efi_exit_boot_services(EFI_HANDLE image_handle, efi_memmap_t* out) {
