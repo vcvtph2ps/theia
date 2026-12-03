@@ -89,12 +89,16 @@ void efi_get_memory_map(efi_memmap_t* out) {
 EFI_STATUS efi_exit_boot_services(EFI_HANDLE image_handle, efi_memmap_t* out) {
     EFI_BOOT_SERVICES* bs = g_efi_system_table->BootServices;
 
-    for(;;) {
+    bs->SetWatchdogTimer(0, 0, 0, nullptr);
+
+    for(size_t attempt = 0;; attempt++) {
         efi_get_memory_map(out);
         EFI_STATUS status = bs->ExitBootServices(image_handle, out->map_key);
         if(status == EFI_SUCCESS) { return status; }
         if(status != EFI_INVALID_PARAMETER) { return status; }
+
         // the map key changed underneath us, oops
+        log_print("exit boot services: stale map key, retrying (attempt %zu)\n", attempt + 1);
     }
 }
 
