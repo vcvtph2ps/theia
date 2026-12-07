@@ -26,7 +26,7 @@ revision = "e231edd0e508022521c8233392aabc8ce5c9b242"
 [theia-efi]
 type = "git"
 url = "https://github.com/vcvtph2ps/theia-efi.git"
-revision = "d3b8c38518c6a6d06e5dfea91d19294aecc4d12f"
+revision = "858d4449ce3b3957b1c36e3b89464b4a3c32816a"
 
 [zstd]
 type = "git"
