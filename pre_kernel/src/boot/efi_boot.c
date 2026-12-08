@@ -224,7 +224,11 @@ static bootinfo_t* build_bootinfo(void) {
     g_framebuffer_count = efi_gop_get_framebuffers(&g_framebuffers);
     log_framebuffer_init_early(g_framebuffer_count == 0 ? nullptr : &g_framebuffers[0]);
 
-    log_print("Theia EFI\n");
+#if defined(__x86_64__)
+    log_print("Theia EFI (x86_64)\n");
+#elif defined(__riscv) && __riscv_xlen == 64
+    log_print("Theia EFI (riscv64)\n");
+#endif
     for(size_t i = 0; i < g_framebuffer_count; i++) {
         boot_framebuffer_t* framebuffer = &g_framebuffers[i];
         log_print("gop[%zu]: paddr=0x%lx %ux%u pitch=0x%x\n", i, framebuffer->paddr, framebuffer->width, framebuffer->height, framebuffer->pitch);
