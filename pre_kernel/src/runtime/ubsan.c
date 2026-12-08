@@ -1,3 +1,4 @@
+#include <lib/helpers.h>
 #include <log.h>
 #include <panic.h>
 #include <stdarg.h>
@@ -98,8 +99,8 @@ static void print_type(const char* label, const struct tu_type_descriptor* type)
     panic("ubsan");
 }
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wmissing-prototypes"
+DIAG_PUSH
+DIAG_IGNORE("-Wmissing-prototypes")
 
 [[gnu::used, noreturn]] void __ubsan_handle_add_overflow(struct tu_overflow_data* data) {
     report("addition overflow", data->location, data->type);
@@ -222,4 +223,4 @@ static void print_type(const char* label, const struct tu_type_descriptor* type)
     __ubsan_handle_invalid_builtin(data);
     panic("ubsan");
 }
-#pragma clang diagnostic pop
+DIAG_POP

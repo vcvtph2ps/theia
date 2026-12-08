@@ -1,5 +1,6 @@
 #include <common/libfdt.h>
 #include <globals.h>
+#include <lib/helpers.h>
 #include <lib/math.h>
 #include <log.h>
 #include <memory/pmm.h>
@@ -10,8 +11,8 @@
 
 void parse_isa_string(const char* isa_str);
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wmissing-prototypes"
+DIAG_PUSH
+DIAG_IGNORE("-Wmissing-prototypes")
 
 size_t arch_fdt_detect_mmu_levels() {
     if(!g_globals_boot_info || g_globals_boot_info->dtb_physical == 0) {
@@ -172,4 +173,4 @@ bool arch_fdt_parse_extentions() {
 
     return true;
 }
-#pragma clang diagnostic pop
+DIAG_POP

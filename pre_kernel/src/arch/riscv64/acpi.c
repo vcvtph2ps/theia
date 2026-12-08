@@ -1,4 +1,5 @@
 #include <globals.h>
+#include <lib/helpers.h>
 #include <log.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -6,10 +7,11 @@
 #include <uacpi/tables.h>
 #include <uacpi/types.h>
 #include <uacpi/uacpi.h>
+
 void parse_isa_string(const char* isa_str);
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wmissing-prototypes"
+DIAG_PUSH
+DIAG_IGNORE("-Wmissing-prototypes")
 
 size_t arch_acpi_detect_mmu_levels() {
     if(!g_globals_boot_info->rdsp_physical) { return 0; }
@@ -91,4 +93,4 @@ bool arch_acpi_parse_extentions() {
     return true;
 }
 
-#pragma clang diagnostic pop
+DIAG_POP
