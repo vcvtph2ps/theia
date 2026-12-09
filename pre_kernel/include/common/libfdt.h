@@ -2,6 +2,7 @@
 // NOLINTBEGIN
 #define LIBFDT_ENV_H
 
+#include <lib/helpers.h>
 #include <runtime/mem.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -27,5 +28,8 @@ typedef uint64_t fdt64_t;
 #define fdt64_to_cpu(x) bswap_64(x)
 #define cpu_to_fdt64(x) bswap_64(x)
 
+DIAG_PUSH
+DIAG_IGNORE_CLANG_ONLY("-Wdocumentation")
 #include <libfdt.h>
+DIAG_POP
 // NOLINTEND

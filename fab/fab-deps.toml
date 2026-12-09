@@ -1,4 +1,4 @@
-[limine_protocol]
+[limine-protocol]
 type = "git"
 url = "https://github.com/Limine-Bootloader/limine-protocol.git"
 revision = "3a0526b700e356f0eac1b71a77697b3fd1c707a3"

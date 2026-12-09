@@ -1,5 +1,10 @@
 #if defined(__riscv) && __riscv_xlen == 64
-#include <common/libfdt.h>
+#include <lib/helpers.h>
 //
+DIAG_PUSH
+DIAG_IGNORE_CLANG_ONLY("-Wdocumentation")
+#include <common/libfdt.h>
+
 #include "libfdt/fdt.c"
+DIAG_POP
 #endif

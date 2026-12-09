@@ -23,6 +23,9 @@ static bootinfo_t* g_post_switch_boot_info = nullptr;
 static uintptr_t g_image_base = 0;
 static size_t g_image_size = 0;
 
+EFI_SYSTEM_TABLE* g_efi_system_table;
+EFI_HANDLE g_efi_image_handle;
+
 static void prekernel_efi_boot_after_switch(void) __attribute__((noreturn, noinline));
 static void prekernel_efi_boot_after_switch(void) {
     log_print("boot page tables active\n");
@@ -218,7 +221,10 @@ static bootinfo_t* build_bootinfo(void) {
     return builder.info;
 }
 
-[[noreturn]] void prekernel_efi_boot(void) {
+[[noreturn]] EFI_STATUS efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE* system_table) {
+    g_efi_image_handle = image_handle;
+    g_efi_system_table = system_table;
+
     arch_init_early();
 
     g_framebuffer_count = efi_gop_get_framebuffers(&g_framebuffers);
