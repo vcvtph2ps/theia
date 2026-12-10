@@ -163,6 +163,11 @@ typedef struct [[gnu::packed]] {
 
     uint64_t riscv_timebase_frequency;
 #endif
+
+#if defined(__ia64__)
+    uintptr_t ia64_io_port_base;
+    uintptr_t ia64_pal_entry;
+#endif
 } bootinfo_t;
 
 typedef void (*bootinfo_kernel_entry_point_t)(bootinfo_t* boot_info);
